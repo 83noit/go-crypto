@@ -201,6 +201,15 @@ func buildKey(pub *PublicKey, zb []byte, curveOID, fingerprint []byte, stripLead
 
 }
 
+// ComputeSharedSecret performs only the Decaps step of ECDH, returning the raw
+// shared secret for a given ephemeral public key (vsG). This mirrors what a
+// hardware token (e.g. YubiKey) does when executing PSO:DECIPHER for ECDH:
+// it computes the shared secret using the hardware-resident private scalar and
+// returns it to the host without ever exposing the private key material.
+func (priv *PrivateKey) ComputeSharedSecret(vsG []byte) ([]byte, error) {
+	return priv.PublicKey.curve.Decaps(priv.PublicKey.curve.UnmarshalBytePoint(vsG), priv.D)
+}
+
 // DecryptWithSharedSecret completes ECDH decryption given the raw shared
 // secret zb returned by a hardware token (e.g. YubiKey) that performed the
 // Decaps step. It runs the RFC 6637 §8 KDF and AES key unwrap to recover the

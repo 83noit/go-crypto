@@ -54,6 +54,18 @@ type PublicKey struct {
 	kdf encoding.Field
 }
 
+// GetECDHOid returns the encoded OID bytes for ECDH public keys (RFC 6637).
+// Returns nil for non-ECDH key types.
+func (pk *PublicKey) GetECDHOid() []byte {
+	if pk.PubKeyAlgo != PubKeyAlgoECDH {
+		return nil
+	}
+	if pk.oid == nil {
+		return nil
+	}
+	return pk.oid.EncodedBytes()
+}
+
 // UpgradeToV5 updates the version of the key to v5, and updates all necessary
 // fields.
 func (pk *PublicKey) UpgradeToV5() {

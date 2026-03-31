@@ -37,6 +37,30 @@ func TestCurves(t *testing.T) {
 			// Needs fresh key
 			priv = testGenerate(t, ECDHCurve)
 			testMarshalUnmarshal(t, priv)
+
+			// Needs fresh key
+			priv = testGenerate(t, ECDHCurve)
+			testDecryptWithSharedSecret(t, priv, curve.Oid.Bytes(), testFingerprint)
+		})
+	}
+}
+
+// TestDecryptWithSharedSecret verifies that DecryptWithSharedSecret produces
+// the same result as Decrypt when given the shared secret that Decrypt would
+// have derived internally.
+func TestDecryptWithSharedSecret(t *testing.T) {
+	for _, curve := range ecc.Curves {
+		ECDHCurve, ok := curve.Curve.(ecc.ECDHCurve)
+		if !ok {
+			continue
+		}
+		t.Run(ECDHCurve.GetCurveName(), func(t *testing.T) {
+			testFingerprint := make([]byte, 20)
+			if _, err := io.ReadFull(rand.Reader, testFingerprint); err != nil {
+				t.Fatal(err)
+			}
+			priv := testGenerate(t, ECDHCurve)
+			testDecryptWithSharedSecret(t, priv, curve.Oid.Bytes(), testFingerprint)
 		})
 	}
 }
@@ -53,6 +77,42 @@ func testGenerate(t *testing.T, curve ecc.ECDHCurve) *PrivateKey {
 	}
 
 	return priv
+}
+
+func testDecryptWithSharedSecret(t *testing.T, priv *PrivateKey, oid, fingerprint []byte) {
+	message := []byte("hello world")
+
+	// Encrypt to get the ephemeral key (vsG) and wrapped session key (c).
+	vsG, c, err := Encrypt(rand.Reader, &priv.PublicKey, message, oid, fingerprint)
+	if err != nil {
+		t.Fatalf("error encrypting: %s", err)
+	}
+
+	// Simulate what a YubiKey does: Decaps using the private key to get zb.
+	ephemeralPoint := priv.PublicKey.curve.UnmarshalBytePoint(vsG)
+	zb, err := priv.PublicKey.curve.Decaps(ephemeralPoint, priv.D)
+	if err != nil {
+		t.Fatalf("error computing shared secret: %s", err)
+	}
+
+	// Now complete decryption using only the shared secret (no private key).
+	result, err := DecryptWithSharedSecret(&priv.PublicKey, zb, c, oid, fingerprint)
+	if err != nil {
+		t.Fatalf("DecryptWithSharedSecret failed: %s", err)
+	}
+
+	if !bytes.Equal(result, message) {
+		t.Errorf("DecryptWithSharedSecret got %x, want %x", result, message)
+	}
+
+	// Cross-check: full Decrypt should give the same result.
+	expected, err := Decrypt(priv, vsG, c, oid, fingerprint)
+	if err != nil {
+		t.Fatalf("Decrypt failed: %s", err)
+	}
+	if !bytes.Equal(result, expected) {
+		t.Errorf("DecryptWithSharedSecret result differs from Decrypt: got %x, want %x", result, expected)
+	}
 }
 
 func testEncryptDecrypt(t *testing.T, priv *PrivateKey, oid, fingerprint []byte) {

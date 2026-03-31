@@ -201,6 +201,45 @@ func buildKey(pub *PublicKey, zb []byte, curveOID, fingerprint []byte, stripLead
 
 }
 
+// DecryptWithSharedSecret completes ECDH decryption given the raw shared
+// secret zb returned by a hardware token (e.g. YubiKey) that performed the
+// Decaps step. It runs the RFC 6637 §8 KDF and AES key unwrap to recover the
+// session key, using the same three-attempt zero-stripping strategy as Decrypt.
+//
+// pub must be the recipient's ECDH public key (provides KDF hash/cipher params).
+// zb is the raw ECDH shared secret bytes from the hardware token.
+// c is the AES-wrapped session key (MPI2 content from the PGP packet).
+// curveOID is the encoded OID bytes of the curve (priv.PublicKey.oid.EncodedBytes()).
+// fingerprint is the recipient key fingerprint slice.
+func DecryptWithSharedSecret(pub *PublicKey, zb, c, curveOID, fingerprint []byte) (msg []byte, err error) {
+	var m []byte
+
+	// Try buildKey three times to workaround an old bug, see comments in buildKey.
+	for i := 0; i < 3; i++ {
+		var z []byte
+		// RFC6637 §8: "Compute Z = KDF( S, Z_len, Param );"
+		z, err = buildKey(pub, zb, curveOID, fingerprint, i == 1, i == 2)
+		if err != nil {
+			return nil, err
+		}
+
+		// RFC6637 §8: "Compute C = AESKeyWrap( Z, c ) as per [RFC3394]"
+		m, err = keywrap.Unwrap(z, c)
+		if err == nil {
+			break
+		}
+	}
+
+	// Only return an error after we've tried all (required) variants of buildKey.
+	if err != nil {
+		return nil, err
+	}
+
+	// RFC6637 §8: "m = symm_alg_ID || session key || checksum || pkcs5_padding"
+	// The last byte should be the length of the padding, as per PKCS5; strip it off.
+	return m[:len(m)-int(m[len(m)-1])], nil
+}
+
 func Validate(priv *PrivateKey) error {
 	return priv.curve.ValidateECDH(priv.Point, priv.D)
 }
